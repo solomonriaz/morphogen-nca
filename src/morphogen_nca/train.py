@@ -29,6 +29,7 @@ class TrainConfig:
     n_channels: int = 12
     use_pool: bool = True
     use_damage: bool = True
+    n_damage: int = 2
     seed: int = 42
     device: str = "auto"
 
@@ -131,17 +132,21 @@ def train_variant(
             sel = torch.randperm(cfg.pool_size, generator=g)[: cfg.batch_size].to(device)
             x = pool_states[sel].clone()
             g_idx = pool_goals[sel].clone()
-            # Evaluate current loss so the highest-loss slot gets replaced by a fresh seed.
+            # Rank slots by loss: the highest-loss slot is replaced by a fresh seed, and only
+            # the lowest-loss (most mature) slots are wounded. Damaging few, mature samples
+            # lets the rest of the pool age for hundreds of steps, which is what teaches the
+            # target to be a persistent attractor rather than a transient.
             with torch.no_grad():
                 slot_losses = ((x[:, :4] - targets[g_idx]) ** 2).mean(dim=(1, 2, 3))
-                worst = int(torch.argmax(slot_losses).item())
+                order = torch.argsort(slot_losses, descending=True).tolist()
+                worst = order[0]
                 x[worst] = make_seed(1, cfg.size, cfg.n_channels, device=device)[0]
                 g_idx[worst] = int(torch.randint(0, n_goals, (1,), generator=g).item())
                 if cfg.use_damage and step > 100:
-                    # Damage 3 pool samples per batch once basic growth stabilizes.
-                    n_dmg = min(3, cfg.batch_size - 1)
-                    dmg_slots = [idx for idx in range(cfg.batch_size) if idx != worst][:n_dmg]
-                    x[dmg_slots] = _apply_random_damage(x[dmg_slots], g)
+                    n_dmg = max(0, min(cfg.n_damage, cfg.batch_size - 1))
+                    dmg_slots = order[len(order) - n_dmg :] if n_dmg else []
+                    if dmg_slots:
+                        x[dmg_slots] = _apply_random_damage(x[dmg_slots], g)
         else:
             x = make_seed(cfg.batch_size, cfg.size, cfg.n_channels, device=device)
             g_idx = torch.arange(cfg.batch_size, device=device) % n_goals
