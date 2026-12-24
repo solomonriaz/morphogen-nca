@@ -352,6 +352,9 @@ def _build_demo_html(
 ) -> str:
     w_json = json.dumps(weights_dict, separators=(",", ":"))
     hero = summary["variants"]["pool_and_damage"]
+    # Run the live dish on the same grid the genome was trained on: the learned morphology is
+    # sized in absolute cells and the zero-padded border is part of what the rule learned.
+    grid = int(summary["cfg"]["size"])
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -399,7 +402,7 @@ def _build_demo_html(
 </header>
 <main>
   <section class="card">
-    <canvas id="dish" width="30" height="30"></canvas>
+    <canvas id="dish" width="{grid}" height="{grid}"></canvas>
     <div class="row">
       <button id="gLotus" class="active">Lotus</button>
       <button id="gButterfly">Butterfly</button>
@@ -440,7 +443,7 @@ def _build_demo_html(
 </main>
 <script>
 const W = {w_json};
-const N = 30;
+const N = {grid};
 const C = W.n_channels, H = W.hidden_dim, G = W.n_goals;
 let state = new Float32Array(C * N * N);
 let goal = [1, 0, 0];
@@ -490,7 +493,7 @@ function ncaStep() {{
   const hid = new Float32Array(H);
   for (let y = 0; y < N; y++) for (let x0 = 0; x0 < N; x0++) {{
     const idx = y * N + x0;
-    if (!pre[idx] || Math.random() > 0.5) continue;
+    if (!pre[idx] || Math.random() > W.fire_rate) continue;
     for (let c = 0; c < C; c++) {{
       const cOff = c * N * N;
       perc[c] = state[cOff + idx];

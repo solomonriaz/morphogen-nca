@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import torch
 
 from morphogen_nca.model import MorphogenNCA, NCAConfig, make_seed
@@ -55,3 +57,24 @@ def test_pytorch_to_js_parity() -> None:
     weights = export_weights_dict(model)
     max_err = verify_js_parity(model, weights)
     assert max_err < 1e-4
+
+
+def test_shipped_checkpoint_is_a_persistent_attractor() -> None:
+    # The browser demo runs the shipped genome indefinitely with stochastic updates, so the
+    # grown organism must stay close to its target long after the training rollout horizon.
+    from pathlib import Path
+
+    ckpt_path = Path(__file__).resolve().parents[1] / "artifacts" / "morphogen_nca.pt"
+    ckpt = torch.load(ckpt_path, map_location="cpu")
+    model = MorphogenNCA(NCAConfig(**ckpt["nca_cfg"]))
+    model.load_state_dict(ckpt["state_dict"])
+    model.eval()
+    report = json.loads((ckpt_path.parent / "report.json").read_text())
+    size = int(report["cfg"]["size"])
+    targets = build_targets(size=size)
+    torch.manual_seed(0)
+    with torch.no_grad():
+        x = model(make_seed(3, size, model.cfg.n_channels), torch.eye(3), steps=1000)
+    iou, _ = rgba_iou_and_psnr(x[:, :4], targets)
+    assert iou > 0.75
+    assert x.abs().max().item() < 10.0
